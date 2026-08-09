@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { expr } from "../../api/expr";
 import { lambda } from "../../api/lambda";
 import { variable } from "../../api/variable";

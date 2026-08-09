@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { expr, variable } from "../../index";
 import { getProxyMetadata } from "../../proxy/proxy-metadata";
 import type { InferExpressionResult, ValidateExpression } from "../../types/type-parser";

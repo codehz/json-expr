@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { generate } from "../../core/generate";
 import { variable, wrap } from "../../index";
 import { serializeArgumentToAST } from "../../proxy/proxy-variable";

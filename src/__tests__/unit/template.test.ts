@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { generate } from "../../core/generate";
 import { expr, t, variable } from "../../index";
 import { getProxyMetadata } from "../../proxy/proxy-metadata";

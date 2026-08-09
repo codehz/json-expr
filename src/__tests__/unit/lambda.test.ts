@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { compile, evaluate, expr, lambda, variable } from "../../index";
 import { compileAndEvaluate } from "./test-helper";
 

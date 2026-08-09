@@ -84,7 +84,7 @@ Default to using Bun instead of Node.js.
 
 - `bun test` - 运行测试
 - `bun run build` - 构建（使用 tsdown）
-- `bun run lint` - ESLint 检查
-- `bun run lint:fix` - ESLint 自动修复
-- `bun run format` - Prettier 格式化
+- `bun run lint` - Oxlint 检查
+- `bun run lint:fix` - Oxlint 自动修复
+- `bun run format` - Oxfmt 格式化
 - `bun run type-check` - TypeScript 类型检查

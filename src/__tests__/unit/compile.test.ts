@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { compile, evaluate, expr, variable } from "../../index";
 
 describe("compile 单元测试", () => {
