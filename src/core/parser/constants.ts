@@ -46,6 +46,8 @@ export const KEYWORD_OPERATORS = new Set(["in", "instanceof"]);
  * 转义字符映射
  */
 export const ESCAPE_CHARS: Record<string, string> = {
+  b: "\b",
+  f: "\f",
   n: "\n",
   r: "\r",
   t: "\t",

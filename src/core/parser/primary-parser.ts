@@ -87,8 +87,23 @@ export class PrimaryParser extends Tokenizer {
       if (this.peek() === "\\") {
         this.advance();
         const escaped = this.peek();
-        value += ESCAPE_CHARS[escaped] ?? escaped;
-        this.advance();
+        if (escaped === "u") {
+          const unicodeStart = this.pos;
+          this.advance();
+          let hex = "";
+          for (let i = 0; i < 4; i++) {
+            const digit = this.peek();
+            if (!isHexDigit(digit)) {
+              throw new Error(`Invalid unicode escape at position ${unicodeStart}`);
+            }
+            hex += digit;
+            this.advance();
+          }
+          value += String.fromCharCode(Number.parseInt(hex, 16));
+        } else {
+          value += ESCAPE_CHARS[escaped] ?? escaped;
+          this.advance();
+        }
       } else {
         value += this.peek();
         this.advance();

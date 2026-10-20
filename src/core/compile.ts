@@ -5,7 +5,7 @@ import type { BranchNode, CompiledData, CompiledExpression, ExprValue, FnNode, J
 import type { ASTNode } from "../types/ast-types";
 import { generate, transformIdentifiers } from "./generate";
 
-const ALLOWED_GLOBALS = new Set([
+export const ALLOWED_GLOBALS = new Set([
   "Math",
   "JSON",
   "Date",

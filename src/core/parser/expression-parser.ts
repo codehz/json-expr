@@ -2,8 +2,8 @@
  * 表达式解析器 - 负责解析各种表达式（二元运算、一元运算、条件表达式等）
  */
 
+import { BUILTIN_CONSTRUCTORS, PRECEDENCE, RIGHT_ASSOCIATIVE } from "../../types/ast-types";
 import type { ASTNode } from "../../types/ast-types";
-import { PRECEDENCE, RIGHT_ASSOCIATIVE } from "../../types/ast-types";
 import { ArrowFunctionParser } from "./arrow-function-parser";
 import { isDigit, isIdentifierStart } from "./utils";
 
@@ -80,6 +80,27 @@ export class ExpressionParser extends ArrowFunctionParser {
    */
   protected parseUnary(): ASTNode {
     this.skipWhitespace();
+
+    // generate() 对内置构造函数写出 `new Date(...)`。new 不进入 AST，
+    // 构造与否在求值时按同一名单判断。
+    if (this.matchKeyword("new")) {
+      this.skipWhitespace();
+      const callee = this.parseIdentifier();
+      if (!BUILTIN_CONSTRUCTORS.has(callee.name)) {
+        throw new Error(`Unsupported constructor: ${callee.name}`);
+      }
+      this.skipWhitespace();
+      this.expect("(");
+      const args = this.parseArguments();
+      this.expect(")");
+      return this.continuePostfix({
+        type: "CallExpr",
+        callee,
+        arguments: args,
+        optional: false,
+      });
+    }
+
     const ch = this.peek();
 
     // Single-character unary operators
@@ -114,7 +135,11 @@ export class ExpressionParser extends ArrowFunctionParser {
    * 解析后缀表达式（成员访问、函数调用、可选链等）
    */
   protected parsePostfix(): ASTNode {
-    let node = this.parsePrimary();
+    return this.continuePostfix(this.parsePrimary());
+  }
+
+  protected continuePostfix(start: ASTNode): ASTNode {
+    let node = start;
 
     while (true) {
       this.skipWhitespace();
