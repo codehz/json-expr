@@ -691,6 +691,23 @@ describe("嵌套 lambda", () => {
 });
 
 describe("FnNode 格式", () => {
+  test("跨越无参作用域捕获外层参数，各次调用相互独立", () => {
+    const make = evaluate<(a: number, b: number) => () => (x: number) => number>(
+      [[], ["fn", 2, ["fn", 0, ["fn", 1, "_1 * 10 + _2"]]]],
+      {}
+    );
+    const first = make(1, 2)();
+    const second = make(3, 4)();
+    expect(first(5)).toBe(25);
+    expect(second(6)).toBe(46);
+  });
+
+  test("兄弟函数的参数不可见，仅在实际访问时报错", () => {
+    const fn = evaluate<(x: number) => number>([[], ["fn", 1, "_0"], ["fn", 1, "_1 || _0"]], {});
+    expect(fn(7)).toBe(7);
+    expect(() => fn(0)).toThrow("Unknown identifier: _0");
+  });
+
   test("缺少的形参绑定为 undefined，多余实参不产生新绑定", () => {
     const fn = evaluate<(...args: number[]) => unknown>([[], ["fn", 2, "[_0,_1]"]], {});
     expect(fn(7)).toEqual([7, undefined]);

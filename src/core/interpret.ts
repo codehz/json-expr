@@ -12,9 +12,13 @@ const SHORT = Symbol("optional-short-circuit");
 
 interface Env {
   parent: Env | null;
+  args: unknown[];
+}
+
+interface Scope {
+  parent: Scope | null;
   paramStart: number;
   paramCount: number;
-  args: unknown[];
 }
 
 interface Runtime {
@@ -32,7 +36,7 @@ type Instr =
   | { kind: "br"; slot: number; ast: ASTNode; offset: number }
   | { kind: "jmp"; slot: number; offset: number }
   | { kind: "phi"; slot: number }
-  | { kind: "fn"; slot: number; paramStart: number; paramCount: number; body: Instr[] };
+  | { kind: "fn"; slot: number; paramCount: number; body: Instr[] };
 
 export interface PreparedProgram {
   readonly body: readonly Instr[];
@@ -138,14 +142,27 @@ function validateList(expressions: CompiledExpression[]): void {
 
 // 只标注解释器自己解析的 AST。缓存引用位置，不缓存本次执行的值。
 const REF = Symbol("prepared-reference");
-type PreparedNode = ASTNode & { [REF]?: number | "global" };
+const DEPTH = Symbol("lexical-depth");
+type PreparedNode = ASTNode & { [REF]?: number | "global"; [DEPTH]?: number };
 
-function prepareRefs(node: PreparedNode): void {
+function prepareRefs(node: PreparedNode, scope: Scope | null): void {
   switch (node.type) {
     case "Identifier":
       if (node.name === "$") return;
-      if (/^_(?:0|[1-9]\d*)$/.test(node.name)) node[REF] = Number(node.name.slice(1));
-      else if (ALLOWED_GLOBALS.has(node.name)) node[REF] = "global";
+      if (scope && /^_(?:0|[1-9]\d*)$/.test(node.name)) {
+        const index = Number(node.name.slice(1));
+        let depth = 0;
+        // 全局编号包含兄弟函数的参数，只有当前词法链上的区间可见。
+        for (let current: Scope | null = scope; current; current = current.parent) {
+          const offset = index - current.paramStart;
+          if (offset >= 0 && offset < current.paramCount) {
+            node[REF] = offset;
+            node[DEPTH] = depth;
+            return;
+          }
+          depth++;
+        }
+      } else if (ALLOWED_GLOBALS.has(node.name)) node[REF] = "global";
       return;
     case "MemberExpr":
       if (
@@ -157,50 +174,50 @@ function prepareRefs(node: PreparedNode): void {
         node[REF] = node.property.value;
         return;
       }
-      prepareRefs(node.object);
-      if (node.computed) prepareRefs(node.property);
+      prepareRefs(node.object, scope);
+      if (node.computed) prepareRefs(node.property, scope);
       return;
     case "CallExpr":
-      prepareRefs(node.callee);
-      for (const arg of node.arguments) prepareRefs(arg);
+      prepareRefs(node.callee, scope);
+      for (const arg of node.arguments) prepareRefs(arg, scope);
       return;
     case "UnaryExpr":
-      prepareRefs(node.argument);
+      prepareRefs(node.argument, scope);
       return;
     case "BinaryExpr":
-      prepareRefs(node.left);
-      prepareRefs(node.right);
+      prepareRefs(node.left, scope);
+      prepareRefs(node.right, scope);
       return;
     case "ConditionalExpr":
-      prepareRefs(node.test);
-      prepareRefs(node.consequent);
-      prepareRefs(node.alternate);
+      prepareRefs(node.test, scope);
+      prepareRefs(node.consequent, scope);
+      prepareRefs(node.alternate, scope);
       return;
     case "ArrayExpr":
-      for (const item of node.elements) prepareRefs(item);
+      for (const item of node.elements) prepareRefs(item, scope);
       return;
     case "ObjectExpr":
       for (const prop of node.properties) {
-        if (prop.computed) prepareRefs(prop.key);
-        prepareRefs(prop.value);
+        if (prop.computed) prepareRefs(prop.key, scope);
+        prepareRefs(prop.value, scope);
       }
   }
 }
 
-function prepareExpression(source: string): ASTNode {
+function prepareExpression(source: string, scope: Scope | null): ASTNode {
   const ast = parse(source);
-  prepareRefs(ast);
+  prepareRefs(ast, scope);
   return ast;
 }
 
-function lowerList(expressions: CompiledExpression[], counters: Counters): Instr[] {
+function lowerList(expressions: CompiledExpression[], counters: Counters, scope: Scope | null): Instr[] {
   const instrs: Instr[] = [];
 
   for (const expr of expressions) {
     const slot = counters.slot++;
 
     if (typeof expr === "string") {
-      instrs.push({ kind: "expr", slot, ast: prepareExpression(expr) });
+      instrs.push({ kind: "expr", slot, ast: prepareExpression(expr, scope) });
       continue;
     }
 
@@ -208,13 +225,17 @@ function lowerList(expressions: CompiledExpression[], counters: Counters): Instr
       const paramStart = counters.param;
       const paramCount = expr[1];
       counters.param += paramCount;
-      const body = lowerList(expr.slice(2) as CompiledExpression[], counters);
-      instrs.push({ kind: "fn", slot, paramStart, paramCount, body });
+      const body = lowerList(expr.slice(2) as CompiledExpression[], counters, {
+        parent: scope,
+        paramStart,
+        paramCount,
+      });
+      instrs.push({ kind: "fn", slot, paramCount, body });
       continue;
     }
 
     if (expr[0] === "br") {
-      instrs.push({ kind: "br", slot, ast: prepareExpression(expr[1]), offset: expr[2] });
+      instrs.push({ kind: "br", slot, ast: prepareExpression(expr[1], scope), offset: expr[2] });
       continue;
     }
 
@@ -240,19 +261,7 @@ export function prepare(data: CompiledData): PreparedProgram {
 
   validateList(expressions);
   const variableCount = data[0].length;
-  return { body: lowerList(expressions, { slot: variableCount, param: 0 }) };
-}
-
-function lookupBinding(env: Env | null, index: number): unknown {
-  let current = env;
-  while (current) {
-    const offset = index - current.paramStart;
-    if (offset >= 0 && offset < current.paramCount) {
-      return offset < current.args.length ? current.args[offset] : undefined;
-    }
-    current = current.parent;
-  }
-  return SHORT;
+  return { body: lowerList(expressions, { slot: variableCount, param: 0 }, null) };
 }
 
 function evalNode(node: ASTNode, rt: Runtime): unknown {
@@ -324,8 +333,9 @@ function evalRaw(node: PreparedNode, rt: Runtime): unknown {
       const ref = node[REF];
       if (ref === "global") return (globalThis as Record<string, unknown>)[node.name];
       if (ref !== undefined) {
-        const bound = lookupBinding(rt.env, ref);
-        if (bound !== SHORT) return bound;
+        let env = rt.env!;
+        for (let depth = node[DEPTH]!; depth > 0; depth--) env = env.parent!;
+        return ref < env.args.length ? env.args[ref] : undefined;
       }
       throw new Error(`Unknown identifier: ${node.name}`);
     }
@@ -474,11 +484,11 @@ function createClosure(
   slots: unknown[],
   parent: Env | null
 ): (...args: unknown[]) => unknown {
-  const { paramStart, paramCount, body } = fn;
+  const { paramCount, body } = fn;
   return (...args: unknown[]) => {
     // 避免逃逸的闭包保留 map 等方法传入的额外参数（如原数组）。
     if (args.length > paramCount) args.length = paramCount;
-    return run(body, slots, { parent, paramStart, paramCount, args });
+    return run(body, slots, { parent, args });
   };
 }
 
