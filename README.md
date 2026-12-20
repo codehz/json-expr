@@ -932,7 +932,7 @@ bun test
 
 ```bash
 bun lint
-bun run type-check
+bun check
 ```
 
 ### 代码格式化

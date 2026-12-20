@@ -22,8 +22,7 @@
   },
   "scripts": {
     "prepare": "husky || exit 0",
-    "build": "rm -rf dist && bun build src/index.ts --outdir dist --format esm --target node --sourcemap --dts --entry-naming '[name].mjs'",
-    "type-check": "tsc --noEmit"
+    "build": "rm -rf dist && bun build src/index.ts --outdir dist --format esm --target node --sourcemap --dts --entry-naming '[name].mjs'"
   },
   "devDependencies": {
     "@types/bun": "1.5.0",

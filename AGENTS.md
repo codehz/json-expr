@@ -88,4 +88,4 @@ Default to using Bun instead of Node.js.
 - `bun lint --fix` - Bun 内置 lint 自动修复
 - `bun fmt` - Bun 内置格式化
 - `bun fmt --check` - 检查格式
-- `bun run type-check` - TypeScript 类型检查
+- `bun check` - TypeScript 类型检查
