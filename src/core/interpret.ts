@@ -12,12 +12,14 @@ const SHORT = Symbol("optional-short-circuit");
 
 interface Env {
   parent: Env | null;
-  bindings: Map<string, unknown>;
+  paramStart: number;
+  paramCount: number;
+  args: unknown[];
 }
 
 interface Runtime {
   slots: unknown[];
-  env: Env;
+  env: Env | null;
 }
 
 interface Counters {
@@ -180,10 +182,13 @@ export function prepare(data: CompiledData): PreparedProgram {
   return { body: lowerList(expressions, { slot: variableCount, param: 0 }) };
 }
 
-function lookupBinding(env: Env | null, name: string): unknown {
+function lookupBinding(env: Env | null, index: number): unknown {
   let current = env;
   while (current) {
-    if (current.bindings.has(name)) return current.bindings.get(name);
+    const offset = index - current.paramStart;
+    if (offset >= 0 && offset < current.paramCount) {
+      return offset < current.args.length ? current.args[offset] : undefined;
+    }
     current = current.parent;
   }
   return SHORT;
@@ -264,8 +269,8 @@ function evalRaw(node: ASTNode, rt: Runtime): unknown {
 
     case "Identifier": {
       if (node.name === "$") return rt.slots;
-      if (/^_\d+$/.test(node.name)) {
-        const bound = lookupBinding(rt.env, node.name);
+      if (rt.env && /^_(?:0|[1-9]\d*)$/.test(node.name)) {
+        const bound = lookupBinding(rt.env, Number(node.name.slice(1)));
         if (bound !== SHORT) return bound;
       }
       if (ALLOWED_GLOBALS.has(node.name)) return (globalThis as Record<string, unknown>)[node.name];
@@ -411,18 +416,17 @@ function evalRaw(node: ASTNode, rt: Runtime): unknown {
 function createClosure(
   fn: Extract<Instr, { kind: "fn" }>,
   slots: unknown[],
-  parent: Env
+  parent: Env | null
 ): (...args: unknown[]) => unknown {
+  const { paramStart, paramCount, body } = fn;
   return (...args: unknown[]) => {
-    const bindings = new Map<string, unknown>();
-    for (let i = 0; i < fn.paramCount; i++) {
-      bindings.set(`_${fn.paramStart + i}`, args[i]);
-    }
-    return run(fn.body, slots, { parent, bindings });
+    // 避免逃逸的闭包保留 map 等方法传入的额外参数（如原数组）。
+    if (args.length > paramCount) args.length = paramCount;
+    return run(body, slots, { parent, paramStart, paramCount, args });
   };
 }
 
-function run(body: readonly Instr[], slots: unknown[], env: Env): unknown {
+function run(body: readonly Instr[], slots: unknown[], env: Env | null): unknown {
   const rt: Runtime = { slots, env };
   let lastValue: unknown;
   let pc = 0;
@@ -457,5 +461,5 @@ function run(body: readonly Instr[], slots: unknown[], env: Env): unknown {
 }
 
 export function execute(program: PreparedProgram, slots: unknown[]): unknown {
-  return run(program.body, slots, { parent: null, bindings: new Map() });
+  return run(program.body, slots, null);
 }

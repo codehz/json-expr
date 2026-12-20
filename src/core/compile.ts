@@ -121,18 +121,14 @@ export function compile<TResult>(
 
   // 建立变量名到索引的映射
   const variableOrder: string[] = [];
-  const variableToIndex = new Map<string, number>();
   const placeholderNames = new Map<symbol, string>();
 
   for (const [name, value] of Object.entries(variables)) {
-    if (!variableToIndex.has(name)) {
-      const index = variableOrder.length;
-      variableToIndex.set(name, index);
-      variableOrder.push(name);
-    }
+    const index = variableOrder.length;
+    variableOrder.push(name);
     const id = getVariableId(value);
     if (id) {
-      placeholderNames.set(id, `$[${variableToIndex.get(name)!}]`);
+      placeholderNames.set(id, `$[${index}]`);
     }
   }
 

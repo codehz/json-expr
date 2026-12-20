@@ -691,6 +691,18 @@ describe("嵌套 lambda", () => {
 });
 
 describe("FnNode 格式", () => {
+  test("缺少的形参绑定为 undefined，多余实参不产生新绑定", () => {
+    const fn = evaluate<(...args: number[]) => unknown>([[], ["fn", 2, "[_0,_1]"]], {});
+    expect(fn(7)).toEqual([7, undefined]);
+    const readExtra = evaluate<(...args: number[]) => unknown>([[], ["fn", 1, "_1"]], {});
+    expect(() => readExtra(7, 8)).toThrow("Unknown identifier: _1");
+  });
+
+  test("带前导零的标识符不是参数别名", () => {
+    const fn = evaluate<(x: number) => unknown>([[], ["fn", 1, "_00"]], {});
+    expect(() => fn(7)).toThrow("Unknown identifier: _00");
+  });
+
   test("单参数 lambda 编译为 FnNode", () => {
     const numbers = variable<number[]>();
     const result = numbers.map(lambda<[number], number>((n) => expr({ n })("n * 2")));
