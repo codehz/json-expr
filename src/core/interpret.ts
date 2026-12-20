@@ -54,12 +54,16 @@ function validateList(expressions: CompiledExpression[]): void {
     }
   };
 
+  let onlyStrings = true;
   for (let i = 0; i < expressions.length; i++) {
     const expr = expressions[i];
+    if (typeof expr === "string") continue;
+    onlyStrings = false;
     if (!Array.isArray(expr)) continue;
     if (expr[0] === "br") assertJump(i, expr[2]);
     else if (expr[0] === "jmp") assertJump(i, expr[1]);
   }
+  if (onlyStrings) return;
 
   const processed = new Set<number>();
 
@@ -132,6 +136,63 @@ function validateList(expressions: CompiledExpression[]): void {
   walk(0, expressions.length);
 }
 
+// 只标注解释器自己解析的 AST。缓存引用位置，不缓存本次执行的值。
+const REF = Symbol("prepared-reference");
+type PreparedNode = ASTNode & { [REF]?: number | "global" };
+
+function prepareRefs(node: PreparedNode): void {
+  switch (node.type) {
+    case "Identifier":
+      if (node.name === "$") return;
+      if (/^_(?:0|[1-9]\d*)$/.test(node.name)) node[REF] = Number(node.name.slice(1));
+      else if (ALLOWED_GLOBALS.has(node.name)) node[REF] = "global";
+      return;
+    case "MemberExpr":
+      if (
+        node.computed &&
+        node.object.type === "Identifier" &&
+        node.object.name === "$" &&
+        node.property.type === "NumberLiteral"
+      ) {
+        node[REF] = node.property.value;
+        return;
+      }
+      prepareRefs(node.object);
+      if (node.computed) prepareRefs(node.property);
+      return;
+    case "CallExpr":
+      prepareRefs(node.callee);
+      for (const arg of node.arguments) prepareRefs(arg);
+      return;
+    case "UnaryExpr":
+      prepareRefs(node.argument);
+      return;
+    case "BinaryExpr":
+      prepareRefs(node.left);
+      prepareRefs(node.right);
+      return;
+    case "ConditionalExpr":
+      prepareRefs(node.test);
+      prepareRefs(node.consequent);
+      prepareRefs(node.alternate);
+      return;
+    case "ArrayExpr":
+      for (const item of node.elements) prepareRefs(item);
+      return;
+    case "ObjectExpr":
+      for (const prop of node.properties) {
+        if (prop.computed) prepareRefs(prop.key);
+        prepareRefs(prop.value);
+      }
+  }
+}
+
+function prepareExpression(source: string): ASTNode {
+  const ast = parse(source);
+  prepareRefs(ast);
+  return ast;
+}
+
 function lowerList(expressions: CompiledExpression[], counters: Counters): Instr[] {
   const instrs: Instr[] = [];
 
@@ -139,7 +200,7 @@ function lowerList(expressions: CompiledExpression[], counters: Counters): Instr
     const slot = counters.slot++;
 
     if (typeof expr === "string") {
-      instrs.push({ kind: "expr", slot, ast: parse(expr) });
+      instrs.push({ kind: "expr", slot, ast: prepareExpression(expr) });
       continue;
     }
 
@@ -153,7 +214,7 @@ function lowerList(expressions: CompiledExpression[], counters: Counters): Instr
     }
 
     if (expr[0] === "br") {
-      instrs.push({ kind: "br", slot, ast: parse(expr[1]), offset: expr[2] });
+      instrs.push({ kind: "br", slot, ast: prepareExpression(expr[1]), offset: expr[2] });
       continue;
     }
 
@@ -200,17 +261,8 @@ function evalNode(node: ASTNode, rt: Runtime): unknown {
 }
 
 function evalMember(node: MemberExpr, rt: Runtime): { value: unknown; thisArg: unknown } {
-  let objectValue: unknown;
-  if (node.object.type === "MemberExpr") {
-    const inner = evalMember(node.object, rt);
-    if (inner.value === SHORT) return { value: SHORT, thisArg: undefined };
-    objectValue = inner.value;
-  } else if (node.object.type === "CallExpr") {
-    objectValue = evalRaw(node.object, rt);
-    if (objectValue === SHORT) return { value: SHORT, thisArg: undefined };
-  } else {
-    objectValue = evalNode(node.object, rt);
-  }
+  const objectValue = evalRaw(node.object, rt);
+  if (objectValue === SHORT) return { value: SHORT, thisArg: undefined };
 
   if (node.optional && (objectValue === null || objectValue === undefined)) {
     return { value: SHORT, thisArg: undefined };
@@ -256,7 +308,7 @@ function evalCall(node: CallExpr, rt: Runtime): unknown {
   return Reflect.apply(fn as (this: unknown, ...args: unknown[]) => unknown, thisArg, args);
 }
 
-function evalRaw(node: ASTNode, rt: Runtime): unknown {
+function evalRaw(node: PreparedNode, rt: Runtime): unknown {
   switch (node.type) {
     case "NumberLiteral":
       return node.value;
@@ -269,11 +321,12 @@ function evalRaw(node: ASTNode, rt: Runtime): unknown {
 
     case "Identifier": {
       if (node.name === "$") return rt.slots;
-      if (rt.env && /^_(?:0|[1-9]\d*)$/.test(node.name)) {
-        const bound = lookupBinding(rt.env, Number(node.name.slice(1)));
+      const ref = node[REF];
+      if (ref === "global") return (globalThis as Record<string, unknown>)[node.name];
+      if (ref !== undefined) {
+        const bound = lookupBinding(rt.env, ref);
         if (bound !== SHORT) return bound;
       }
-      if (ALLOWED_GLOBALS.has(node.name)) return (globalThis as Record<string, unknown>)[node.name];
       throw new Error(`Unknown identifier: ${node.name}`);
     }
 
@@ -397,8 +450,11 @@ function evalRaw(node: ASTNode, rt: Runtime): unknown {
       return obj;
     }
 
-    case "MemberExpr":
-      return evalMember(node, rt).value;
+    case "MemberExpr": {
+      // 仅优化取值；作为被调用方法时仍由 evalCall 保留接收者。
+      const slot = node[REF];
+      return typeof slot === "number" ? rt.slots[slot] : evalMember(node, rt).value;
+    }
 
     case "CallExpr":
       return evalCall(node, rt);

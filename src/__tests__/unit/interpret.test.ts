@@ -4,6 +4,22 @@ import { compile, evaluate, expr, lambda, variable, wrap } from "../../index";
 import { compileAndEvaluate } from "./test-helper";
 
 describe("解释执行", () => {
+  test("槽位调用保留接收者，动态下标使用本次输入", () => {
+    function read(this: unknown[]) {
+      return this[1];
+    }
+    expect(evaluate([["read", "x"], "$[0]()"], { read, x: 42 })).toBe(42);
+    const data: [string[], string] = [["index", "x", "y"], "$[$[0]]"];
+    expect(evaluate(data, { index: 1, x: 2, y: 3 })).toBe(2);
+    expect(evaluate(data, { index: 2, x: 4, y: 5 })).toBe(5);
+  });
+
+  test("未执行的分支不会解析未知标识符的值", () => {
+    const data: [string[], string] = [["ok"], "$[0] ? Math.abs(-2) : missing"];
+    expect(evaluate(data, { ok: true })).toBe(2);
+    expect(() => evaluate(data, { ok: false })).toThrow("Unknown identifier: missing");
+  });
+
   test("短路求值跳过副作用", () => {
     const flag = variable<boolean>();
     const probe = variable<() => number>();
