@@ -3,8 +3,8 @@
  */
 
 import type {
-  ASTNode,
   ArrayExpr,
+  ASTNode,
   Identifier,
   NumberLiteral,
   ObjectExpr,

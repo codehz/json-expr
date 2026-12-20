@@ -24,23 +24,15 @@
     "prepare": "husky || exit 0",
     "build": "tsdown",
     "release": "bun run build",
-    "lint": "oxlint",
-    "lint:fix": "oxlint --fix",
-    "format": "oxfmt",
-    "format:check": "oxfmt --check",
+    "lint": "bun lint",
+    "lint:fix": "bun lint --fix",
+    "format": "bun fmt",
+    "format:check": "bun fmt --check",
     "type-check": "tsc --noEmit"
-  },
-  "lint-staged": {
-    "*": "oxfmt --no-error-on-unmatched-pattern",
-    "*.{ts,tsx,js,jsx,mjs,cjs}": "oxlint --fix"
   },
   "devDependencies": {
     "@types/bun": "1.3.14",
     "husky": "^9.1.7",
-    "lint-staged": "^17.3.0",
-    "oxfmt": "^0.62.0",
-    "oxlint": "^1.77.0",
-    "oxlint-tsgolint": "^7.0.2001",
     "tsdown": "^0.22.14",
     "typescript": "^7.0.2"
   }

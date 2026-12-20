@@ -12,7 +12,7 @@
 ## 核心 API
 
 ```typescript
-import { variable, expr, compile, evaluate, t } from "@codehz/json-expr";
+import { compile, evaluate, expr, t, variable } from "@codehz/json-expr";
 
 // 定义类型化变量（使用 TypeScript 泛型，无需 Zod）
 const x = variable<number>();
@@ -84,7 +84,8 @@ Default to using Bun instead of Node.js.
 
 - `bun test` - 运行测试
 - `bun run build` - 构建（使用 tsdown）
-- `bun run lint` - Oxlint 检查
-- `bun run lint:fix` - Oxlint 自动修复
-- `bun run format` - Oxfmt 格式化
+- `bun lint` - Bun 内置 lint 检查
+- `bun lint --fix` - Bun 内置 lint 自动修复
+- `bun fmt` - Bun 内置格式化
+- `bun fmt --check` - 检查格式
 - `bun run type-check` - TypeScript 类型检查

@@ -28,7 +28,7 @@ bun install @codehz/json-expr
 ### 基本用法
 
 ```typescript
-import { variable, expr, compile, evaluate, t, lambda, wrap } from "@codehz/json-expr";
+import { compile, evaluate, expr, lambda, t, variable, wrap } from "@codehz/json-expr";
 
 // 定义类型化变量（使用 TypeScript 泛型）
 const x = variable<number>();

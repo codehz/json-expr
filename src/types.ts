@@ -2,6 +2,7 @@
 // Proxy 类型系统
 // ============================================================================
 
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- 仅作为计算类型键使用的 phantom symbol
 declare const ProxyExpression: unique symbol;
 
 /**
