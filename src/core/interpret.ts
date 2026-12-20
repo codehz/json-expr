@@ -38,9 +38,7 @@ type Instr =
   | { kind: "phi"; slot: number }
   | { kind: "fn"; slot: number; paramCount: number; body: Instr[] };
 
-export interface PreparedProgram {
-  readonly body: readonly Instr[];
-}
+export type PreparedProgram = { readonly op: Op; readonly slot: number } | { readonly body: readonly Instr[] };
 
 function isFnNode(expr: CompiledExpression): expr is FnNode {
   return Array.isArray(expr) && expr[0] === "fn" && typeof expr[1] === "number";
@@ -439,6 +437,10 @@ function lowerList(expressions: CompiledExpression[], counters: Counters, scope:
 }
 
 export function prepare(data: CompiledData): PreparedProgram {
+  if (data.length === 2 && typeof data[1] === "string") {
+    return { op: prepareValue(parse(data[1]), null), slot: data[0].length };
+  }
+
   const expressions = data.slice(1) as CompiledExpression[];
   if (expressions.length === 0) throw new Error("No expressions to evaluate");
 
@@ -495,5 +497,9 @@ function run(body: readonly Instr[], slots: unknown[], env: Env | null): unknown
 }
 
 export function execute(program: PreparedProgram, slots: unknown[]): unknown {
+  if ("op" in program) {
+    // 表达式可通过 $ 或方法接收者暴露槽位数组，结果写回仍可被观察。
+    return (slots[program.slot] = program.op({ slots, env: null }));
+  }
   return run(program.body, slots, null);
 }

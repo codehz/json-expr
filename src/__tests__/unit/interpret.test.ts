@@ -4,6 +4,15 @@ import { compile, evaluate, expr, lambda, variable, wrap } from "../../index";
 import { compileAndEvaluate } from "./test-helper";
 
 describe("解释执行", () => {
+  test("单表达式通过方法接收者暴露槽位时仍写回结果", () => {
+    const readResult = evaluate<() => unknown>([["fn"], "$[0]()"], {
+      fn(this: unknown[]) {
+        return () => this[1];
+      },
+    });
+    expect(readResult()).toBe(readResult);
+  });
+
   test("槽位运算保留原生加法转换和非交换运算的顺序", () => {
     const data: [string[], string] = [["x", "y"], "[$[0]+$[1],$[1]-$[0],$[0]*$[1],$[1]/$[0]]"];
     expect(evaluate(data, { x: "2", y: 8 })).toEqual(["28", 6, 16, 4]);
