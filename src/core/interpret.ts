@@ -177,10 +177,21 @@ function prepareValue(node: ASTNode, scope: Scope | null): Op {
   };
 }
 
+function staticSlot(node: ASTNode): number | undefined {
+  if (
+    node.type === "MemberExpr" &&
+    node.computed &&
+    node.object.type === "Identifier" &&
+    node.object.name === "$" &&
+    node.property.type === "NumberLiteral"
+  )
+    return node.property.value;
+}
+
 function prepareMember(node: MemberExpr, scope: Scope | null, invoke?: Invoke): Op {
   const { computed, property, optional } = node;
-  if (computed && node.object.type === "Identifier" && node.object.name === "$" && property.type === "NumberLiteral") {
-    const slot = property.value;
+  const slot = staticSlot(node);
+  if (slot !== undefined) {
     return invoke ? (rt) => invoke(rt, rt.slots[slot], rt.slots) : (rt) => rt.slots[slot];
   }
   const object = prepareRaw(node.object, scope);
@@ -256,6 +267,21 @@ function prepareRaw(node: ASTNode, scope: Scope | null): Op {
     }
     case "BinaryExpr": {
       const { operator } = node;
+      // 在生成子指令前融合两个静态槽位，保留原生运算符的转换顺序。
+      const a = staticSlot(node.left);
+      const b = staticSlot(node.right);
+      if (a !== undefined && b !== undefined) {
+        switch (operator) {
+          case "+":
+            return ({ slots }) => (slots[a] as number) + (slots[b] as number);
+          case "-":
+            return ({ slots }) => (slots[a] as number) - (slots[b] as number);
+          case "*":
+            return ({ slots }) => (slots[a] as number) * (slots[b] as number);
+          case "/":
+            return ({ slots }) => (slots[a] as number) / (slots[b] as number);
+        }
+      }
       const left = prepareValue(node.left, scope);
       const right = prepareValue(node.right, scope);
       switch (operator) {

@@ -4,6 +4,12 @@ import { compile, evaluate, expr, lambda, variable, wrap } from "../../index";
 import { compileAndEvaluate } from "./test-helper";
 
 describe("解释执行", () => {
+  test("槽位运算保留原生加法转换和非交换运算的顺序", () => {
+    const data: [string[], string] = [["x", "y"], "[$[0]+$[1],$[1]-$[0],$[0]*$[1],$[1]/$[0]]"];
+    expect(evaluate(data, { x: "2", y: 8 })).toEqual(["28", 6, 16, 4]);
+    expect(evaluate(data, { x: 2n, y: 9n })).toEqual([11n, 7n, 18n, 4n]);
+  });
+
   test("可选方法调用跳过参数，链结束后才转换为 undefined", () => {
     const data: [string[], string] = [["obj", "arg"], "$[0]?.get?.($[1]()).value ?? 9"];
     let calls = 0;
