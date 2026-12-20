@@ -32,8 +32,8 @@ interface Counters {
 }
 
 type Instr =
-  | { kind: "expr"; slot: number; ast: ASTNode }
-  | { kind: "br"; slot: number; ast: ASTNode; offset: number }
+  | { kind: "expr"; slot: number; op: Op }
+  | { kind: "br"; slot: number; op: Op; offset: number }
   | { kind: "jmp"; slot: number; offset: number }
   | { kind: "phi"; slot: number }
   | { kind: "fn"; slot: number; paramCount: number; body: Instr[] };
@@ -140,74 +140,231 @@ function validateList(expressions: CompiledExpression[]): void {
   walk(0, expressions.length);
 }
 
-// 只标注解释器自己解析的 AST。缓存引用位置，不缓存本次执行的值。
-const REF = Symbol("prepared-reference");
-const DEPTH = Symbol("lexical-depth");
-type PreparedNode = ASTNode & { [REF]?: number | "global"; [DEPTH]?: number };
+// 每条表达式指令只捕获静态操作数；执行状态由调用者传入。
+type Op = (rt: Runtime) => unknown;
+type Invoke = (rt: Runtime, fn: unknown, receiver: unknown) => unknown;
 
-function prepareRefs(node: PreparedNode, scope: Scope | null): void {
-  switch (node.type) {
-    case "Identifier":
-      if (node.name === "$") return;
-      if (scope && /^_(?:0|[1-9]\d*)$/.test(node.name)) {
-        const index = Number(node.name.slice(1));
-        let depth = 0;
-        // 全局编号包含兄弟函数的参数，只有当前词法链上的区间可见。
-        for (let current: Scope | null = scope; current; current = current.parent) {
-          const offset = index - current.paramStart;
-          if (offset >= 0 && offset < current.paramCount) {
-            node[REF] = offset;
-            node[DEPTH] = depth;
-            return;
-          }
-          depth++;
-        }
-      } else if (ALLOWED_GLOBALS.has(node.name)) node[REF] = "global";
-      return;
-    case "MemberExpr":
-      if (
-        node.computed &&
-        node.object.type === "Identifier" &&
-        node.object.name === "$" &&
-        node.property.type === "NumberLiteral"
-      ) {
-        node[REF] = node.property.value;
-        return;
+function prepareIdentifier(name: string, scope: Scope | null): Op {
+  if (name === "$") return (rt) => rt.slots;
+  if (scope && /^_(?:0|[1-9]\d*)$/.test(name)) {
+    const index = Number(name.slice(1));
+    let depth = 0;
+    for (let current: Scope | null = scope; current; current = current.parent) {
+      const offset = index - current.paramStart;
+      if (offset >= 0 && offset < current.paramCount) {
+        return (rt) => {
+          let env = rt.env!;
+          for (let i = 0; i < depth; i++) env = env.parent!;
+          return offset < env.args.length ? env.args[offset] : undefined;
+        };
       }
-      prepareRefs(node.object, scope);
-      if (node.computed) prepareRefs(node.property, scope);
-      return;
-    case "CallExpr":
-      prepareRefs(node.callee, scope);
-      for (const arg of node.arguments) prepareRefs(arg, scope);
-      return;
-    case "UnaryExpr":
-      prepareRefs(node.argument, scope);
-      return;
-    case "BinaryExpr":
-      prepareRefs(node.left, scope);
-      prepareRefs(node.right, scope);
-      return;
-    case "ConditionalExpr":
-      prepareRefs(node.test, scope);
-      prepareRefs(node.consequent, scope);
-      prepareRefs(node.alternate, scope);
-      return;
-    case "ArrayExpr":
-      for (const item of node.elements) prepareRefs(item, scope);
-      return;
-    case "ObjectExpr":
-      for (const prop of node.properties) {
-        if (prop.computed) prepareRefs(prop.key, scope);
-        prepareRefs(prop.value, scope);
-      }
+      depth++;
+    }
   }
+  if (ALLOWED_GLOBALS.has(name)) return () => (globalThis as Record<string, unknown>)[name];
+  return () => {
+    throw new Error("Unknown identifier: " + name);
+  };
 }
 
-function prepareExpression(source: string, scope: Scope | null): ASTNode {
-  const ast = parse(source);
-  prepareRefs(ast, scope);
-  return ast;
+// 链内保留 SHORT，只有作为普通值使用时才转换为 undefined。
+function prepareValue(node: ASTNode, scope: Scope | null): Op {
+  const op = prepareRaw(node, scope);
+  if (node.type !== "MemberExpr" && node.type !== "CallExpr") return op;
+  return (rt) => {
+    const value = op(rt);
+    return value === SHORT ? undefined : value;
+  };
+}
+
+function prepareMember(node: MemberExpr, scope: Scope | null, invoke?: Invoke): Op {
+  const { computed, property, optional } = node;
+  if (computed && node.object.type === "Identifier" && node.object.name === "$" && property.type === "NumberLiteral") {
+    const slot = property.value;
+    return invoke ? (rt) => invoke(rt, rt.slots[slot], rt.slots) : (rt) => rt.slots[slot];
+  }
+  const object = prepareRaw(node.object, scope);
+  const key = computed ? prepareValue(property, scope) : null;
+  const name = property.type === "Identifier" ? property.name : undefined;
+  return (rt) => {
+    const receiver = object(rt);
+    if (receiver === SHORT || (optional && receiver == null)) return SHORT;
+    if (!key && name === undefined) throw new Error("Unsupported member property");
+    const value = (receiver as Record<PropertyKey, unknown>)[key ? (key(rt) as PropertyKey) : name!];
+    return invoke ? invoke(rt, value, receiver) : value;
+  };
+}
+
+function prepareCall(node: CallExpr, scope: Scope | null): Op {
+  const { callee, optional } = node;
+  const construct = !optional && callee.type === "Identifier" && BUILTIN_CONSTRUCTORS.has(callee.name);
+  const args = node.arguments.map((arg) => prepareValue(arg, scope));
+  const invoke: Invoke = (rt, fn, receiver) => {
+    if (fn === SHORT || (optional && fn == null)) return SHORT;
+    const values: unknown[] = [];
+    for (const arg of args) values.push(arg(rt));
+    if (construct) return Reflect.construct(fn as new (...args: unknown[]) => unknown, values);
+    return Reflect.apply(fn as (...args: unknown[]) => unknown, receiver, values);
+  };
+  if (callee.type === "MemberExpr") return prepareMember(callee, scope, invoke);
+  const read = prepareRaw(callee, scope);
+  return (rt) => invoke(rt, read(rt), undefined);
+}
+
+function prepareRaw(node: ASTNode, scope: Scope | null): Op {
+  switch (node.type) {
+    case "NumberLiteral":
+    case "StringLiteral":
+    case "BooleanLiteral": {
+      const { value } = node;
+      return () => value;
+    }
+    case "NullLiteral":
+      return () => null;
+    case "Identifier":
+      return prepareIdentifier(node.name, scope);
+    case "MemberExpr":
+      return prepareMember(node, scope);
+    case "CallExpr":
+      return prepareCall(node, scope);
+    case "UnaryExpr": {
+      const { operator } = node;
+      if (!node.prefix)
+        return () => {
+          throw new Error("Unsupported postfix operator: " + operator);
+        };
+      const arg = prepareValue(node.argument, scope);
+      switch (operator) {
+        case "!":
+          return (rt) => !arg(rt);
+        case "~":
+          return (rt) => ~(arg(rt) as number);
+        case "+":
+          return (rt) => +(arg(rt) as number);
+        case "-":
+          return (rt) => -(arg(rt) as number);
+        case "typeof":
+          return (rt) => typeof arg(rt);
+        case "void":
+          return (rt) => void arg(rt);
+        default:
+          return (rt) => {
+            arg(rt);
+            throw new Error("Unknown operator: " + operator);
+          };
+      }
+    }
+    case "BinaryExpr": {
+      const { operator } = node;
+      const left = prepareValue(node.left, scope);
+      const right = prepareValue(node.right, scope);
+      switch (operator) {
+        case "==":
+          return (rt) => left(rt) == right(rt);
+        case "!=":
+          return (rt) => left(rt) != right(rt);
+        case "===":
+          return (rt) => left(rt) === right(rt);
+        case "!==":
+          return (rt) => left(rt) !== right(rt);
+        case "<":
+          return (rt) => (left(rt) as number) < (right(rt) as number);
+        case ">":
+          return (rt) => (left(rt) as number) > (right(rt) as number);
+        case "<=":
+          return (rt) => (left(rt) as number) <= (right(rt) as number);
+        case ">=":
+          return (rt) => (left(rt) as number) >= (right(rt) as number);
+        case "<<":
+          return (rt) => (left(rt) as number) << (right(rt) as number);
+        case ">>":
+          return (rt) => (left(rt) as number) >> (right(rt) as number);
+        case ">>>":
+          return (rt) => (left(rt) as number) >>> (right(rt) as number);
+        case "+":
+          return (rt) => (left(rt) as number) + (right(rt) as number);
+        case "-":
+          return (rt) => (left(rt) as number) - (right(rt) as number);
+        case "*":
+          return (rt) => (left(rt) as number) * (right(rt) as number);
+        case "/":
+          return (rt) => (left(rt) as number) / (right(rt) as number);
+        case "%":
+          return (rt) => (left(rt) as number) % (right(rt) as number);
+        case "**":
+          return (rt) => (left(rt) as number) ** (right(rt) as number);
+        case "|":
+          return (rt) => (left(rt) as number) | (right(rt) as number);
+        case "^":
+          return (rt) => (left(rt) as number) ^ (right(rt) as number);
+        case "&":
+          return (rt) => (left(rt) as number) & (right(rt) as number);
+        case "||":
+          return (rt) => left(rt) || right(rt);
+        case "&&":
+          return (rt) => left(rt) && right(rt);
+        case "??":
+          return (rt) => left(rt) ?? right(rt);
+        case "in":
+          return (rt) => (left(rt) as PropertyKey) in (right(rt) as object);
+        case "instanceof":
+          return (rt) => (left(rt) as object) instanceof (right(rt) as new (...args: never[]) => unknown);
+        default:
+          return (rt) => {
+            left(rt);
+            right(rt);
+            throw new Error("Unknown operator: " + operator);
+          };
+      }
+    }
+    case "ConditionalExpr": {
+      const test = prepareValue(node.test, scope);
+      const yes = prepareValue(node.consequent, scope);
+      const no = prepareValue(node.alternate, scope);
+      return (rt) => (test(rt) ? yes(rt) : no(rt));
+    }
+    case "ArrayExpr": {
+      const elements = node.elements.map((item) => prepareValue(item, scope));
+      return (rt) => {
+        const result: unknown[] = [];
+        for (const element of elements) result.push(element(rt));
+        return result;
+      };
+    }
+    case "ObjectExpr": {
+      const properties = node.properties.map(({ computed, key, value }) => {
+        const read = prepareValue(value, scope);
+        if (computed) {
+          const index = prepareValue(key, scope);
+          return (obj: Record<PropertyKey, unknown>, rt: Runtime) => {
+            obj[index(rt) as PropertyKey] = read(rt);
+          };
+        }
+        if (key.type !== "Identifier" && key.type !== "StringLiteral") {
+          return () => {
+            throw new Error("Unsupported object key");
+          };
+        }
+        const name = key.type === "Identifier" ? key.name : key.value;
+        return (obj: Record<PropertyKey, unknown>, rt: Runtime) => {
+          obj[name] = read(rt);
+        };
+      });
+      return (rt) => {
+        const result: Record<PropertyKey, unknown> = {};
+        for (const assign of properties) assign(result, rt);
+        return result;
+      };
+    }
+    case "Placeholder":
+      return () => {
+        throw new Error("Placeholder is not valid in compiled expressions");
+      };
+    case "ArrowFunctionExpr":
+      return () => {
+        throw new Error("Arrow functions are not valid in compiled expressions");
+      };
+  }
 }
 
 function lowerList(expressions: CompiledExpression[], counters: Counters, scope: Scope | null): Instr[] {
@@ -217,7 +374,7 @@ function lowerList(expressions: CompiledExpression[], counters: Counters, scope:
     const slot = counters.slot++;
 
     if (typeof expr === "string") {
-      instrs.push({ kind: "expr", slot, ast: prepareExpression(expr, scope) });
+      instrs.push({ kind: "expr", slot, op: prepareValue(parse(expr), scope) });
       continue;
     }
 
@@ -235,7 +392,7 @@ function lowerList(expressions: CompiledExpression[], counters: Counters, scope:
     }
 
     if (expr[0] === "br") {
-      instrs.push({ kind: "br", slot, ast: prepareExpression(expr[1], scope), offset: expr[2] });
+      instrs.push({ kind: "br", slot, op: prepareValue(parse(expr[1]), scope), offset: expr[2] });
       continue;
     }
 
@@ -264,221 +421,6 @@ export function prepare(data: CompiledData): PreparedProgram {
   return { body: lowerList(expressions, { slot: variableCount, param: 0 }, null) };
 }
 
-function evalNode(node: ASTNode, rt: Runtime): unknown {
-  const value = evalRaw(node, rt);
-  return value === SHORT ? undefined : value;
-}
-
-function evalMember(node: MemberExpr, rt: Runtime): { value: unknown; thisArg: unknown } {
-  const objectValue = evalRaw(node.object, rt);
-  if (objectValue === SHORT) return { value: SHORT, thisArg: undefined };
-
-  if (node.optional && (objectValue === null || objectValue === undefined)) {
-    return { value: SHORT, thisArg: undefined };
-  }
-
-  let key: unknown;
-  if (node.computed) {
-    key = evalNode(node.property, rt);
-  } else if (node.property.type === "Identifier") {
-    key = node.property.name;
-  } else {
-    throw new Error("Unsupported member property");
-  }
-
-  return { value: (objectValue as Record<PropertyKey, unknown>)[key as PropertyKey], thisArg: objectValue };
-}
-
-function evalCall(node: CallExpr, rt: Runtime): unknown {
-  let fn: unknown;
-  let thisArg: unknown;
-
-  if (node.callee.type === "MemberExpr") {
-    const member = evalMember(node.callee, rt);
-    if (member.value === SHORT) return SHORT;
-    fn = member.value;
-    thisArg = member.thisArg;
-  } else {
-    const callee = evalRaw(node.callee, rt);
-    if (callee === SHORT) return SHORT;
-    fn = callee;
-    thisArg = undefined;
-  }
-
-  if (node.optional && (fn === null || fn === undefined)) return SHORT;
-
-  const args: unknown[] = [];
-  for (const arg of node.arguments) args.push(evalNode(arg, rt));
-
-  if (node.callee.type === "Identifier" && BUILTIN_CONSTRUCTORS.has(node.callee.name) && !node.optional) {
-    return Reflect.construct(fn as new (...args: unknown[]) => unknown, args);
-  }
-
-  return Reflect.apply(fn as (this: unknown, ...args: unknown[]) => unknown, thisArg, args);
-}
-
-function evalRaw(node: PreparedNode, rt: Runtime): unknown {
-  switch (node.type) {
-    case "NumberLiteral":
-      return node.value;
-    case "StringLiteral":
-      return node.value;
-    case "BooleanLiteral":
-      return node.value;
-    case "NullLiteral":
-      return null;
-
-    case "Identifier": {
-      if (node.name === "$") return rt.slots;
-      const ref = node[REF];
-      if (ref === "global") return (globalThis as Record<string, unknown>)[node.name];
-      if (ref !== undefined) {
-        let env = rt.env!;
-        for (let depth = node[DEPTH]!; depth > 0; depth--) env = env.parent!;
-        return ref < env.args.length ? env.args[ref] : undefined;
-      }
-      throw new Error(`Unknown identifier: ${node.name}`);
-    }
-
-    case "Placeholder":
-      throw new Error("Placeholder is not valid in compiled expressions");
-
-    case "UnaryExpr": {
-      if (!node.prefix) throw new Error(`Unsupported postfix operator: ${node.operator}`);
-      const argument = evalNode(node.argument, rt);
-      switch (node.operator) {
-        case "!":
-          return !argument;
-        case "~":
-          return ~(argument as number);
-        case "+":
-          return +(argument as number);
-        case "-":
-          return -(argument as number);
-        case "typeof":
-          return typeof argument;
-        case "void":
-          return void argument;
-        default:
-          throw new Error(`Unknown operator: ${node.operator}`);
-      }
-    }
-
-    case "BinaryExpr": {
-      if (node.operator === "||") {
-        const left = evalNode(node.left, rt);
-        if (left) return left;
-        return evalNode(node.right, rt);
-      }
-      if (node.operator === "&&") {
-        const left = evalNode(node.left, rt);
-        if (!left) return left;
-        return evalNode(node.right, rt);
-      }
-      if (node.operator === "??") {
-        const left = evalNode(node.left, rt);
-        if (left != null) return left;
-        return evalNode(node.right, rt);
-      }
-
-      const left = evalNode(node.left, rt);
-      const right = evalNode(node.right, rt);
-      switch (node.operator) {
-        case "==":
-          return left == right;
-        case "!=":
-          return left != right;
-        case "===":
-          return left === right;
-        case "!==":
-          return left !== right;
-        case "<":
-          return (left as number) < (right as number);
-        case ">":
-          return (left as number) > (right as number);
-        case "<=":
-          return (left as number) <= (right as number);
-        case ">=":
-          return (left as number) >= (right as number);
-        case "in":
-          return (left as PropertyKey) in (right as object);
-        case "instanceof":
-          return (left as object) instanceof (right as new (...args: never[]) => unknown);
-        case "<<":
-          return (left as number) << (right as number);
-        case ">>":
-          return (left as number) >> (right as number);
-        case ">>>":
-          return (left as number) >>> (right as number);
-        case "+":
-          return (left as number) + (right as number);
-        case "-":
-          return (left as number) - (right as number);
-        case "*":
-          return (left as number) * (right as number);
-        case "/":
-          return (left as number) / (right as number);
-        case "%":
-          return (left as number) % (right as number);
-        case "**":
-          return (left as number) ** (right as number);
-        case "|":
-          return (left as number) | (right as number);
-        case "^":
-          return (left as number) ^ (right as number);
-        case "&":
-          return (left as number) & (right as number);
-        default:
-          throw new Error(`Unknown operator: ${node.operator}`);
-      }
-    }
-
-    case "ConditionalExpr":
-      return evalNode(node.test, rt) ? evalNode(node.consequent, rt) : evalNode(node.alternate, rt);
-
-    case "ArrayExpr": {
-      const elements: unknown[] = [];
-      for (const element of node.elements) elements.push(evalNode(element, rt));
-      return elements;
-    }
-
-    case "ObjectExpr": {
-      const obj: Record<PropertyKey, unknown> = {};
-      for (const prop of node.properties) {
-        let key: unknown;
-        if (prop.computed) {
-          key = evalNode(prop.key, rt);
-        } else if (prop.key.type === "Identifier") {
-          key = prop.key.name;
-        } else if (prop.key.type === "StringLiteral") {
-          key = prop.key.value;
-        } else {
-          throw new Error("Unsupported object key");
-        }
-        obj[key as PropertyKey] = evalNode(prop.value, rt);
-      }
-      return obj;
-    }
-
-    case "MemberExpr": {
-      // 仅优化取值；作为被调用方法时仍由 evalCall 保留接收者。
-      const slot = node[REF];
-      return typeof slot === "number" ? rt.slots[slot] : evalMember(node, rt).value;
-    }
-
-    case "CallExpr":
-      return evalCall(node, rt);
-
-    case "ArrowFunctionExpr":
-      throw new Error("Arrow functions are not valid in compiled expressions");
-
-    default: {
-      const unknownNode = node as { type?: string };
-      throw new Error(`Unknown node type: ${unknownNode.type ?? "unknown"}`);
-    }
-  }
-}
-
 function createClosure(
   fn: Extract<Instr, { kind: "fn" }>,
   slots: unknown[],
@@ -503,11 +445,11 @@ function run(body: readonly Instr[], slots: unknown[], env: Env | null): unknown
 
     switch (instr.kind) {
       case "expr":
-        lastValue = slots[instr.slot] = evalNode(instr.ast, rt);
+        lastValue = slots[instr.slot] = instr.op(rt);
         pc++;
         break;
       case "br":
-        pc = evalNode(instr.ast, rt) ? pc + instr.offset + 1 : pc + 1;
+        pc = instr.op(rt) ? pc + instr.offset + 1 : pc + 1;
         break;
       case "jmp":
         pc += instr.offset + 1;

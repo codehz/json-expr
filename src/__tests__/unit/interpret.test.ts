@@ -4,6 +4,30 @@ import { compile, evaluate, expr, lambda, variable, wrap } from "../../index";
 import { compileAndEvaluate } from "./test-helper";
 
 describe("解释执行", () => {
+  test("可选方法调用跳过参数，链结束后才转换为 undefined", () => {
+    const data: [string[], string] = [["obj", "arg"], "$[0]?.get?.($[1]()).value ?? 9"];
+    let calls = 0;
+    const arg = () => ++calls;
+    expect(evaluate(data, { obj: null, arg })).toBe(9);
+    expect(evaluate(data, { obj: {}, arg })).toBe(9);
+    const obj = {
+      base: 3,
+      get(n: number) {
+        return { value: this.base + n };
+      },
+    };
+    expect(evaluate(data, { obj, arg })).toBe(4);
+    expect(calls).toBe(1);
+  });
+
+  test("缓存指令不复用对象和数组结果", () => {
+    const data: [string[], string] = [["key", "x"], "{[$[0]]: [$[1]]}"];
+    const first = evaluate<{ a: number[] }>(data, { key: "a", x: 1 });
+    first.a.push(2);
+    expect(evaluate(data, { key: "a", x: 3 })).toEqual({ a: [3] });
+    expect(first).toEqual({ a: [1, 2] });
+  });
+
   test("槽位调用保留接收者，动态下标使用本次输入", () => {
     function read(this: unknown[]) {
       return this[1];
