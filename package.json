@@ -22,7 +22,7 @@
   },
   "scripts": {
     "prepare": "husky || exit 0",
-    "build": "tsdown",
+    "build": "rm -rf dist && bun build src/index.ts --outdir dist --format esm --target node --sourcemap --dts --entry-naming '[name].mjs'",
     "release": "bun run build",
     "lint": "bun lint",
     "lint:fix": "bun lint --fix",
@@ -33,7 +33,6 @@
   "devDependencies": {
     "@types/bun": "1.5.0",
     "husky": "^9.1.7",
-    "tsdown": "^0.23.11",
     "typescript": "^7.1.2"
   }
 }
