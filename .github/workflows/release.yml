@@ -33,7 +33,7 @@ jobs:
         run: bun test
 
       - name: Release (Build & Prepare)
-        run: bun run release
+        run: bun run build
 
       - name: Publish to NPM
         working-directory: .

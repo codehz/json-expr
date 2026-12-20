@@ -23,11 +23,6 @@
   "scripts": {
     "prepare": "husky || exit 0",
     "build": "rm -rf dist && bun build src/index.ts --outdir dist --format esm --target node --sourcemap --dts --entry-naming '[name].mjs'",
-    "release": "bun run build",
-    "lint": "bun lint",
-    "lint:fix": "bun lint --fix",
-    "format": "bun fmt",
-    "format:check": "bun fmt --check",
     "type-check": "tsc --noEmit"
   },
   "devDependencies": {

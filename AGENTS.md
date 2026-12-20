@@ -83,7 +83,7 @@ Default to using Bun instead of Node.js.
 ## 常用命令
 
 - `bun test` - 运行测试
-- `bun run build` - 构建（使用 tsdown）
+- `bun run build` - 构建（使用 bun build）
 - `bun lint` - Bun 内置 lint 检查
 - `bun lint --fix` - Bun 内置 lint 自动修复
 - `bun fmt` - Bun 内置格式化

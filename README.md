@@ -931,14 +931,14 @@ bun test
 ### 代码检查
 
 ```bash
-bun run lint
+bun lint
 bun run type-check
 ```
 
 ### 代码格式化
 
 ```bash
-bun run format
+bun fmt
 ```
 
 ## 许可证
