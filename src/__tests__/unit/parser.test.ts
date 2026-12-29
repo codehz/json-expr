@@ -35,6 +35,13 @@ describe("parser 单元测试", () => {
       expect(generate(parse("$baz"))).toBe("$baz");
     });
 
+    test("Unicode 标识符按码点解析，关键字前缀不拆分", () => {
+      expect(generate(parse("(角度,𐐀) => ({旋转: 角度 + 𐐀.值})"))).toBe("(角度,𐐀)=>({旋转:角度+𐐀.值})");
+      expect(generate(parse("typeof值?.角度2"))).toBe("typeof值?.角度2");
+      expect(generate(parse("true𐐀.e\u0301"))).toBe("true𐐀.e\u0301");
+      expect(() => parse("a in属性")).toThrow("Unexpected token at position 2");
+    });
+
     test("二元表达式", () => {
       expect(generate(parse("a + b"))).toBe("a+b");
       expect(generate(parse("a - b"))).toBe("a-b");

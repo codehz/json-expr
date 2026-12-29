@@ -13,7 +13,7 @@ import type {
 } from "../../types/ast-types";
 import { ESCAPE_CHARS } from "./constants";
 import { Tokenizer } from "./tokenizer";
-import { isDigit, isHexDigit, isIdentifierPart } from "./utils";
+import { isDigit, isHexDigit, isIdentifierPart, isIdentifierStart } from "./utils";
 
 /**
  * PrimaryParser 类 - 继承 Tokenizer，提供基本类型的解析功能
@@ -202,13 +202,19 @@ export class PrimaryParser extends Tokenizer {
    */
   protected parseIdentifier(): Identifier {
     const start = this.pos;
-    while (isIdentifierPart(this.peek())) {
-      this.advance();
+    const first = this.source.codePointAt(start);
+    // 兼容旧编译数据中的数字属性（如 $[0].0）。
+    if (!isIdentifierStart(first) && !isDigit(this.peek())) {
+      const context = this.source.slice(Math.max(0, start - 20), start + 20);
+      throw new Error(`Expected identifier at position ${start} near ${JSON.stringify(context)}`);
+    }
+    // 按码点识别，位置仍使用字符串的 UTF-16 下标。
+    while (this.pos < this.source.length) {
+      const code = this.source.codePointAt(this.pos)!;
+      if (!isIdentifierPart(code)) break;
+      this.pos += code > 0xffff ? 2 : 1;
     }
     const name = this.source.slice(start, this.pos);
-    if (!name) {
-      throw new Error(`Expected identifier at position ${this.pos}`);
-    }
     return { type: "Identifier", name };
   }
 

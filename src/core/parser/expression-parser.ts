@@ -279,7 +279,7 @@ export class ExpressionParser extends ArrowFunctionParser {
     }
 
     // 标识符（可能是单参数箭头函数）
-    if (isIdentifierStart(ch)) {
+    if (isIdentifierStart(this.source.codePointAt(this.pos))) {
       const arrowFunc = this.tryParseSingleParamArrowFunction();
       if (arrowFunc) return arrowFunc;
 

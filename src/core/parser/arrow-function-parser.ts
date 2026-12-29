@@ -25,7 +25,7 @@ export class ArrowFunctionParser extends PrimaryParser {
 
       // 解析参数列表
       while (this.peek() !== ")") {
-        if (!isIdentifierStart(this.peek())) {
+        if (!isIdentifierStart(this.source.codePointAt(this.pos))) {
           throw new Error("Expected identifier");
         }
         params.push(this.parseIdentifier());

@@ -41,6 +41,26 @@ describe("代理变量 单元测试", () => {
     expect(result).toBe(5000);
   });
 
+  test("非标识符属性和方法按原键访问，保留方法接收者", () => {
+    const input = variable<{ 宽度: number; "view.height": number; "": number }>();
+    const ui = variable<{ scale: number; "make-box"(width: number, height: number): number }>();
+    const area = ui["make-box"](input.宽度, input["view.height"]);
+    const result = compileAndEvaluate(
+      { area, empty: input[""] },
+      { ui, input },
+      {
+        ui: {
+          scale: 2,
+          "make-box"(this: { scale: number }, width: number, height: number) {
+            return this.scale * width * height;
+          },
+        },
+        input: { 宽度: 3, "view.height": 4, "": 5 },
+      }
+    );
+    expect(result).toEqual({ area: 24, empty: 5 });
+  });
+
   test("支持方法调用", () => {
     interface Builder {
       build(name: string): { name: string };

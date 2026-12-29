@@ -70,11 +70,16 @@ function stringLiteral(value: string, quote: "'" | '"' | "`" = '"'): StringLiter
   return { type: "StringLiteral", value, quote };
 }
 
+export function serializePropertyKey(name: string): Identifier | StringLiteral {
+  return /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(name) ? identifier(name) : stringLiteral(name);
+}
+
 /**
  * 创建成员表达式 AST 节点
  */
-function memberExpr(object: ASTNode, property: Identifier): MemberExpr {
-  return { type: "MemberExpr", object, property, computed: false, optional: false };
+function memberExpr(object: ASTNode, name: string): MemberExpr {
+  const property = serializePropertyKey(name);
+  return { type: "MemberExpr", object, property, computed: property.type === "StringLiteral", optional: false };
 }
 
 /**
@@ -218,7 +223,7 @@ function serializeWithMetadata(arg: unknown): SerializedArgument {
 
     if (arg instanceof ArrayBuffer) {
       const values = Array.from(new Uint8Array(arg)).map(numberLiteral);
-      return leaf(memberExpr(callExpr(identifier("Uint8Array"), [arrayExpr(values)]), identifier("buffer")));
+      return leaf(memberExpr(callExpr(identifier("Uint8Array"), [arrayExpr(values)]), "buffer"));
     }
 
     if (arg instanceof DataView) {
@@ -230,9 +235,7 @@ function serializeWithMetadata(arg: unknown): SerializedArgument {
     const properties = Object.entries(arg).map(([k, v]) => {
       const serialized = serializeWithMetadata(v);
       deferredAsts = accumulate(serialized, deps, deferredAsts);
-      const isValidIdentifier = /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(k);
-      const key: ASTNode = isValidIdentifier ? identifier(k) : stringLiteral(k);
-      return { key, value: serialized.ast, computed: false, shorthand: false };
+      return { key: serializePropertyKey(k), value: serialized.ast, computed: false, shorthand: false };
     });
     return { ast: { type: "ObjectExpr", properties }, deps, deferredAsts };
   }
@@ -292,7 +295,7 @@ function createProxyHandler<T>(
   return {
     get(_target, prop) {
       if (typeof prop === "symbol") return undefined;
-      const newAst = memberExpr(ast, identifier(String(prop)));
+      const newAst = memberExpr(ast, prop);
       return createProxyExpressionWithAST<unknown>(newAst, deps, deferredAsts);
     },
     apply(_target, _thisArg, args) {

@@ -66,8 +66,7 @@ export class Tokenizer {
 
       // Keyword operators must not be followed by identifier characters
       if (KEYWORD_OPERATORS.has(op)) {
-        const nextChar = this.source[this.pos + op.length];
-        if (nextChar && isIdentifierPart(nextChar)) continue;
+        if (isIdentifierPart(this.source.codePointAt(this.pos + op.length))) continue;
       }
 
       return op;
@@ -81,8 +80,7 @@ export class Tokenizer {
    */
   protected matchKeyword(keyword: string): boolean {
     if (this.source.startsWith(keyword, this.pos)) {
-      const nextChar = this.source[this.pos + keyword.length];
-      if (!nextChar || !isIdentifierPart(nextChar)) {
+      if (!isIdentifierPart(this.source.codePointAt(this.pos + keyword.length))) {
         this.pos += keyword.length;
         return true;
       }

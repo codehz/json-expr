@@ -1,6 +1,6 @@
 import { getVariableId } from "../api/variable";
 import { getProxyMetadata } from "../proxy/proxy-metadata";
-import { serializeArgumentToAST } from "../proxy/proxy-variable";
+import { serializeArgumentToAST, serializePropertyKey } from "../proxy/proxy-variable";
 import type { BranchNode, CompiledData, CompiledExpression, ExprValue, FnNode, JumpNode, PhiNode } from "../types";
 import type { ASTNode } from "../types/ast-types";
 import { generate, transformIdentifiers } from "./generate";
@@ -243,9 +243,7 @@ function normalizeCompileValueToAST(value: unknown, state: NormalizeState): ASTN
     return {
       type: "ObjectExpr",
       properties: Object.entries(value).map(([key, entryValue]) => ({
-        key: /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(key)
-          ? ({ type: "Identifier", name: key } as const)
-          : ({ type: "StringLiteral", value: key, quote: '"' } as const),
+        key: serializePropertyKey(key),
         value: normalizeCompileValueToAST(entryValue, state),
         computed: false,
         shorthand: false,
